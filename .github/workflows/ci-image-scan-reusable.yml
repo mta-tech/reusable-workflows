@@ -16,6 +16,11 @@ on:
         description: "Service name used in the artifact name and summary."
         required: true
         type: string
+      environment:
+        description: "Optional GitHub Actions environment name for resolving environment-scoped GCP WIF secrets."
+        required: false
+        default: ""
+        type: string
       artifact_suffix:
         description: "Optional suffix appended to the artifact name."
         required: false
@@ -53,6 +58,7 @@ jobs:
   scan:
     name: Image Security Scan
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     permissions:
       contents: read
       id-token: write
