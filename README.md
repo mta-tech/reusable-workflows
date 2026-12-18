@@ -66,6 +66,34 @@ Optional secrets when `push_image: true`:
 - `gcp_workload_identity_provider`
 - `gcp_service_account`
 
+### `ci-image-scan-reusable.yml`
+
+Use this to run the Trivy image scan as its own caller job, next to the deploy jobs instead of in front of them.
+
+A caller job that `needs` a reusable workflow waits for every job inside it. So the image scan inside `ci-build-reusable.yml` always delays the deploy, by about 30-50 s per image. To take it off the deploy path:
+
+1. Call `ci-build-reusable.yml` with `enable_image_scan: false`.
+2. Add a job that `needs` the build and calls this workflow with the pushed image reference. It runs in parallel with the deploy jobs.
+
+```yaml
+scan_image:
+  needs: build
+  uses: mta-tech/reusable-workflows/.github/workflows/ci-image-scan-reusable.yml@v1
+  with:
+    image_ref: <host>/<project>/<repo>/<service>:<tag>
+    service_name: <service>
+    fail_on_findings: false
+  secrets: inherit
+```
+
+Keep the scan inside the build call (the default) when `fail_on_image_findings: true` must stop the deploy.
+
+The artifact keeps the name `trivy-image-<service_name><artifact_suffix>`.
+
+Outputs:
+- `critical`
+- `high`
+
 ### `cd-gitops-reusable.yml`
 
 Use this to update a GitOps repository with a new image reference.

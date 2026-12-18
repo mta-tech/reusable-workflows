@@ -1,0 +1,165 @@
+name: CI Image Scan
+
+# Trivy scan of an image that is already in Artifact Registry.
+# Call it as its own job next to the deploy jobs, with enable_image_scan: false on
+# ci-build-reusable.yml: a caller job waits for every job of a called workflow, so a
+# scan inside the build call always delays the deploy.
+
+on:
+  workflow_call:
+    inputs:
+      image_ref:
+        description: "Full image reference to scan, such as <host>/<project>/<repo>/<name>:<tag>."
+        required: true
+        type: string
+      service_name:
+        description: "Service name used in the artifact name and summary."
+        required: true
+        type: string
+      artifact_suffix:
+        description: "Optional suffix appended to the artifact name."
+        required: false
+        default: ""
+        type: string
+      fail_on_findings:
+        description: "Fail the job when the scan finds HIGH or CRITICAL vulnerabilities."
+        required: false
+        default: false
+        type: boolean
+      upload_artifact:
+        description: "Upload the Trivy report as a workflow artifact."
+        required: false
+        default: true
+        type: boolean
+    secrets:
+      gcp_workload_identity_provider:
+        description: "Workload Identity Provider for Google Cloud."
+        required: true
+      gcp_service_account:
+        description: "Google Cloud service account email with read access to the image."
+        required: true
+    outputs:
+      critical:
+        description: "Number of CRITICAL findings."
+        value: ${{ jobs.scan.outputs.critical }}
+      high:
+        description: "Number of HIGH findings."
+        value: ${{ jobs.scan.outputs.high }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Image Security Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      critical: ${{ steps.summary.outputs.critical }}
+      high: ${{ steps.summary.outputs.high }}
+    env:
+      IMAGE_REF: ${{ inputs.image_ref }}
+      ARTIFACT_NAME: trivy-image-${{ inputs.service_name }}${{ inputs.artifact_suffix != '' && !startsWith(inputs.artifact_suffix, '-') && '-' || '' }}${{ inputs.artifact_suffix }}
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.gcp_workload_identity_provider }}
+          service_account: ${{ secrets.gcp_service_account }}
+
+      - name: Trivy image scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -e TRIVY_USERNAME="oauth2accesstoken" \
+            -e TRIVY_PASSWORD="$ACCESS_TOKEN" \
+            aquasec/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436 \
+            image \
+            --scanners vuln \
+            --format json \
+            --severity CRITICAL,HIGH \
+            --pkg-types os,library \
+            --output /workspace/trivy-image-report.json \
+            "$IMAGE_REF"
+
+      - name: Summarize image scan
+        id: summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          CRITICAL_COUNT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' trivy-image-report.json)"
+          HIGH_COUNT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' trivy-image-report.json)"
+          MEDIUM_COUNT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "MEDIUM")] | length' trivy-image-report.json)"
+          LOW_COUNT="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "LOW")] | length' trivy-image-report.json)"
+          TOTAL_COUNT="$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-image-report.json)"
+          echo "critical=$CRITICAL_COUNT" >> "$GITHUB_OUTPUT"
+          echo "high=$HIGH_COUNT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Trivy Image Scan Summary"
+            echo ""
+            echo "| Severity | Count |"
+            echo "| --- | ---: |"
+            echo "| Critical | $CRITICAL_COUNT |"
+            echo "| High | $HIGH_COUNT |"
+            echo "| Medium | $MEDIUM_COUNT |"
+            echo "| Low | $LOW_COUNT |"
+            echo "| **Total** | **$TOTAL_COUNT** |"
+            echo ""
+            echo "Image scanned: \`$IMAGE_REF\`"
+            echo ""
+            echo "Artifact: \`$ARTIFACT_NAME\`"
+            echo ""
+            if [ "$CRITICAL_COUNT" != "0" ] || [ "$HIGH_COUNT" != "0" ]; then
+              echo "#### Top Critical/High Findings"
+              echo ""
+              echo "| ID | Severity | Package | Installed | Fixed | Description | Recommendation |"
+              echo "| --- | --- | --- | --- | --- | --- | --- |"
+              jq -r '
+                [
+                  .Results[]?.Vulnerabilities[]?
+                  | select(.Severity == "CRITICAL" or .Severity == "HIGH")
+                ]
+                | unique_by((.VulnerabilityID // "") + "|" + (.PkgName // "") + "|" + (.InstalledVersion // ""))
+                | .[:10][]
+                | [
+                    (.VulnerabilityID // "N/A"),
+                    (.Severity // "N/A"),
+                    (.PkgName // "N/A"),
+                    (.InstalledVersion // "N/A"),
+                    (.FixedVersion // "N/A"),
+                    ((.Title // .Description // "N/A") | gsub("[\r\n|]+"; " ")),
+                    (if (.FixedVersion // "") != "" then "Update to " + .FixedVersion else "Monitor and update base image/dependencies" end)
+                  ]
+                | @tsv
+              ' trivy-image-report.json | while IFS=$'\t' read -r id severity pkg installed fixed description recommendation; do
+                printf '| `%s` | %s | `%s` | `%s` | `%s` | %s | %s |\n' \
+                  "$id" "$severity" "$pkg" "$installed" "$fixed" "$description" "$recommendation"
+              done
+              echo ""
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload image scan artifact
+        if: inputs.upload_artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: trivy-image-report.json
+          retention-days: 7
+
+      - name: Enforce image scan policy
+        if: inputs.fail_on_findings
+        shell: bash
+        env:
+          CRITICAL_COUNT: ${{ steps.summary.outputs.critical }}
+          HIGH_COUNT: ${{ steps.summary.outputs.high }}
+        run: |
+          if [ "$CRITICAL_COUNT" != "0" ] || [ "$HIGH_COUNT" != "0" ]; then
+            echo "Image scan found HIGH/CRITICAL vulnerabilities."
+            exit 1
+          fi
