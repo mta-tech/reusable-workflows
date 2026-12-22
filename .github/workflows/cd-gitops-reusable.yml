@@ -366,19 +366,23 @@ jobs:
             BRANCH="${{ inputs.gitops_branch }}"
             PUSHED="false"
 
-            for attempt in 1 2 3 4 5 6 7 8; do
-              echo "GitOps push attempt ${attempt}/8"
+            MAX_ATTEMPTS=30
+            for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
+              echo "GitOps push attempt ${attempt}/${MAX_ATTEMPTS}"
               if git push origin "$BRANCH"; then
                 PUSHED="true"
                 break
               fi
 
-              if [ "$attempt" -eq 8 ]; then
+              if [ "$attempt" -eq "$MAX_ATTEMPTS" ]; then
                 echo "GitOps push failed after ${attempt} attempts."
                 exit 1
               fi
 
-              echo "Push raced with another deployment. Fetching latest ${BRANCH} and rebasing local commit."
+              # Wait before the fetch: a wait between fetch and push makes the
+              # commit stale again. Random, so parallel deploys do not retry together.
+              echo "Push raced with another deployment. Rebasing on the latest ${BRANCH}."
+              sleep $((RANDOM % 8 + 1))
               git fetch origin "$BRANCH"
 
               if ! git rebase "origin/$BRANCH"; then
@@ -386,8 +390,6 @@ jobs:
                 git rebase --abort || true
                 exit 1
               fi
-
-              sleep $((attempt * 2))
             done
 
             if [ "$PUSHED" != "true" ]; then
