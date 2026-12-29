@@ -352,6 +352,9 @@ jobs:
     steps: &filesystem_scan_steps
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Only the service folder is scanned.
+          sparse-checkout: ${{ inputs.service_path != '.' && inputs.service_path || '' }}
 
       - *resolve_metadata
 
@@ -476,6 +479,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The Docker context is the service folder. A Dockerfile kept elsewhere needs the full tree.
+          sparse-checkout: ${{ inputs.service_path != '.' && startsWith(inputs.dockerfile_path || inputs.service_path, inputs.service_path) && inputs.service_path || '' }}
 
       - *resolve_metadata
 
