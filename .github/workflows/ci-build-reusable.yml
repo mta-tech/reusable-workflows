@@ -525,7 +525,18 @@ jobs:
             exit 1
           fi
 
+      # The runner's own Docker can use the layer cache when it runs the containerd image store.
+      # That saves starting a separate BuildKit container; older runner images still get one.
+      - name: Check the runner's Docker
+        id: docker
+        shell: bash
+        run: |
+          if docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "containerd=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Docker Buildx
+        if: steps.docker.outputs.containerd != 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Configure Docker for Artifact Registry
