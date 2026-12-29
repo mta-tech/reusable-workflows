@@ -131,6 +131,11 @@ on:
         required: false
         default: false
         type: boolean
+      enable_layer_cache:
+        description: "Load and save Docker layers in the GitHub Actions cache. Turn off when that takes longer than rebuilding."
+        required: false
+        default: true
+        type: boolean
     secrets:
       gcp_workload_identity_provider:
         description: "Workload Identity Provider for Google Cloud."
@@ -551,8 +556,8 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           # One scope per image: matrix builds of different services must not overwrite each other's cache index.
-          cache-from: type=gha,scope=${{ needs.metadata.outputs.service_name }}
-          cache-to: type=gha,scope=${{ needs.metadata.outputs.service_name }},mode=max,ignore-error=true
+          cache-from: ${{ inputs.enable_layer_cache && format('type=gha,scope={0}', needs.metadata.outputs.service_name) || '' }}
+          cache-to: ${{ inputs.enable_layer_cache && format('type=gha,scope={0},mode=max,ignore-error=true', needs.metadata.outputs.service_name) || '' }}
 
       - name: Clean up BuildKit dotenv secret
         if: always() && inputs.use_build_secret
