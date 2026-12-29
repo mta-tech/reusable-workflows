@@ -525,7 +525,7 @@ jobs:
 
       - name: Send Slack notification
         if: inputs.enable_slack && env.SLACK_BOT_TOKEN != '' && env.SLACK_CHANNEL_ID != ''
-        uses: slackapi/slack-github-action@v3.0.2
+        uses: slackapi/slack-github-action@v4.1.0
         with:
           method: chat.postMessage
           token: ${{ env.SLACK_BOT_TOKEN }}
