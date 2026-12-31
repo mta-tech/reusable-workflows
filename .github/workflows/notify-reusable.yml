@@ -171,14 +171,12 @@ jobs:
             exit 0
           fi
 
-          while IFS= read -r artifact_name; do
-            [ -n "$artifact_name" ] || continue
-            gh run download "${{ github.run_id }}" \
-              --repo "${{ github.repository }}" \
-              --name "$artifact_name" \
-              --dir "notify-artifacts/$artifact_name" \
-              >/dev/null
-          done <<< "$artifact_names"
+          # About a second per artifact, and a full build has one per image.
+          xargs -P 8 -I{} gh run download "${{ github.run_id }}" \
+            --repo "${{ github.repository }}" \
+            --name {} \
+            --dir notify-artifacts/{} \
+            >/dev/null <<< "$artifact_names"
 
           image_tag_map="$(
             find notify-artifacts -name build_info.json -print0 \
